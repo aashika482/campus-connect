@@ -33,7 +33,7 @@ from app.core.governance import membership_end
 from app.core.security import hash_password
 from app.schemas.user import MIN_PASSWORD
 from app.db.database import AsyncSessionLocal, engine
-from app.models.announcement import Announcement, AnnouncementComment, AnnouncementReaction, ChatMessage
+from app.models.announcement import Announcement, AnnouncementComment, AnnouncementReaction
 from app.models.audit import AuditLog
 from app.models.club import Club, ClubBenefit, ClubRequest, ClubRequestStatus
 from app.models.discussion import Discussion
@@ -337,15 +337,10 @@ SHARED_PLACEHOLDER = " hasn't added a description yet."
 SHARED_ANNOUNCEMENTS = [
     "Core meet this Friday, 5 pm, in the usual room. Agenda: next event's volunteers.",
     "Posters for the upcoming event are live. Please share them in your class groups.",
-    "Thanks to everyone who helped last week. Feedback form is in the chat.",
+    "Thanks to everyone who helped last week. Feedback form is in the WhatsApp group.",
     "Budget sheet is due Monday. Leads, please add your team's expenses.",
 ]
 SHARED_ANN_COMMENTS = ["On it!", "Count me in.", "I'll bring the extension boards.", "Can we move it to 5:30?", "Done, shared."]
-SHARED_CHAT = [
-    "Who's free to set up the venue at 4?", "I can come at 4:15.", "Registrations crossed 50 already 🎉",
-    "Need two more volunteers for the help desk.", "I'll take the help desk.", "Mic check done, all good.",
-    "Reminder: report time is 30 minutes early.", "Sending the photos to the drive tonight.",
-]
 SHARED_BENEFITS = [
     ("Priority registration", "Members register 24 hours before everyone else.", "members"),
     ("10% off event fees", "On every paid event the club runs this year.", "members"),
@@ -369,14 +364,13 @@ async def shared(remove: bool) -> None:
 
 async def _remove_shared(db, seeds) -> None:
     accounts = (await db.execute(select(AuditLog).where(AuditLog.action == "demo.shared_accounts"))).scalars().all()
-    ids = {k: [] for k in ("users", "events", "announcements", "chat", "benefits", "requests", "clubs", "described")}
+    ids = {k: [] for k in ("users", "events", "announcements", "benefits", "requests", "clubs", "described")}
     for entry in seeds:
         for k in ids:
             ids[k] += entry.details.get(k, [])
     emails = [e for a in accounts for e in a.details.get("accounts", [])]
     # These outlive their authors (SET NULL), so they go by id first; the rest goes with the sample people
     await db.execute(Announcement.__table__.delete().where(Announcement.id.in_(ids["announcements"])))
-    await db.execute(ChatMessage.__table__.delete().where(ChatMessage.id.in_(ids["chat"])))
     await db.execute(ClubBenefit.__table__.delete().where(ClubBenefit.id.in_(ids["benefits"])))
     await db.execute(ClubRequest.__table__.delete().where(ClubRequest.id.in_(ids["requests"])))
     await db.execute(Event.__table__.delete().where(Event.id.in_(ids["events"])))
@@ -401,7 +395,7 @@ async def _seed_shared(db) -> None:
     if missing:
         sys.exit(f"These clubs aren't in the database: {missing}. Import the clubs (and create the demo accounts) first.")
     demo = {u.email.split("@")[0]: u for u in (await db.execute(select(User).where(User.email.like("demo.%")))).scalars().all()}
-    rec = {k: [] for k in ("users", "events", "announcements", "chat", "benefits", "requests", "clubs", "described")}
+    rec = {k: [] for k in ("users", "events", "announcements", "benefits", "requests", "clubs", "described")}
     for n, text_ in SHARED_DESCRIPTIONS.items():
         if clubs[n].description.endswith(SHARED_PLACEHOLDER):
             clubs[n].description = text_
@@ -525,7 +519,7 @@ async def _seed_shared(db) -> None:
                 db.add(Notification(user_id=u.id, kind="reply", event_id=ev.id, discussion_id=a.id,
                                     message=f"{answerer.name} replied to your comment on {ev.title}"))
 
-    # Inside each club: announcements with reactions and comments, team chat, member benefits
+    # Inside each club: announcements with reactions and comments, member benefits
     insiders = {n: (teams[n], working[n]) for n in active}
     insiders["CamPulse Demo Club"] = ([demo["demo.owner"], demo["demo.editor"]], [demo["demo.working"]])
     for n, (team, work) in insiders.items():
@@ -540,11 +534,6 @@ async def _seed_shared(db) -> None:
                     db.add(AnnouncementReaction(announcement_id=a.id, user_id=u.id, emoji=rnd.choice(["👍", "🎉", "❤️"])))
             for u in rnd.sample(work, min(len(work), rnd.randint(0, 2))):
                 db.add(AnnouncementComment(announcement_id=a.id, author_id=u.id, body=rnd.choice(SHARED_ANN_COMMENTS)))
-        for line in rnd.sample(SHARED_CHAT, rnd.randint(3, 6)):
-            m = ChatMessage(club_id=club.id, author_id=rnd.choice(team + work).id, body=line)
-            db.add(m)
-            await db.flush()
-            rec["chat"].append(m.id)
         for title, details, audience in rnd.sample(SHARED_BENEFITS, rnd.randint(1, 2)):
             b = ClubBenefit(club_id=club.id, title=title, details=details, audience=audience)
             db.add(b)
@@ -554,7 +543,7 @@ async def _seed_shared(db) -> None:
     AuditLog.record(db, None, "demo.shared_seed", "database", None, **rec)
     await db.commit()
     print(f"OK: sample activity added: {len(events)} events on {len(active) + 1} clubs, {len(students)} sample students, "
-          f"{len(rec['announcements'])} announcements, {len(rec['chat'])} chat messages, {len(rec['benefits'])} benefits.")
+          f"{len(rec['announcements'])} announcements, {len(rec['benefits'])} benefits.")
     print("Take it all out again with: python -m app.db.demo --remove-shared")
 
 

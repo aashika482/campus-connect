@@ -1,68 +1,73 @@
 import axios from 'axios'
 
 const BASE = import.meta.env.VITE_API_URL ?? 'http://localhost:8000'
-// The same server over WebSockets (http → ws, https → wss)
-export const WS_BASE = `${BASE.replace(/^http/, 'ws')}/api`
 
 export const api = axios.create({
   baseURL: `${BASE}/api`,
   headers: { 'Content-Type': 'application/json' },
 })
 
-// ── Request interceptor — attach access token ────────────
-api.interceptors.request.use(config => {
-  const token = localStorage.getItem('access_token')
+// ── Keeping the sign-in fresh ────────────────────────────
+// An access token lasts 30 minutes. It's renewed a minute before it runs out, so requests don't
+// fail with 401 first. All requests that need a renewal share one refresh call; if it fails,
+// they all fail with it and the user is sent to the login page.
+let refreshing: Promise<string> | null = null
+
+function refreshTokens(): Promise<string> {
+  refreshing ??= (async () => {
+    try {
+      const refreshToken = localStorage.getItem('refresh_token')
+      if (!refreshToken) throw new Error('No refresh token')
+      const { data } = await axios.post(`${BASE}/api/auth/refresh`, { refresh_token: refreshToken })
+      localStorage.setItem('access_token', data.access_token)
+      localStorage.setItem('refresh_token', data.refresh_token)
+      return data.access_token as string
+    } catch (err) {
+      localStorage.removeItem('access_token')
+      localStorage.removeItem('refresh_token')
+      window.location.href = '/login'
+      throw err
+    } finally {
+      refreshing = null
+    }
+  })()
+  return refreshing
+}
+
+// Seconds until a token expires (read from its payload; 0 if it can't be read)
+function secondsLeft(token: string): number {
+  try {
+    const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')))
+    return payload.exp - Date.now() / 1000
+  } catch {
+    return 0
+  }
+}
+
+// ── Request interceptor — attach a fresh access token ────
+api.interceptors.request.use(async config => {
+  let token = localStorage.getItem('access_token')
+  if (token && secondsLeft(token) < 60) token = await refreshTokens()
   if (token) config.headers.Authorization = `Bearer ${token}`
   return config
 })
 
-// ── Response interceptor — auto refresh on 401 ──────────
-let isRefreshing = false
-let refreshQueue: Array<(token: string) => void> = []
-
+// ── Response interceptor — refresh and retry once on 401 ─
+// (still needed if the clock is off, or a request was already on its way when the token expired)
 api.interceptors.response.use(
   res => res,
   async err => {
     const original = err.config
-    if (err.response?.status === 401 && !original._retry) {
-      original._retry = true
-
-      if (isRefreshing) {
-        return new Promise(resolve => {
-          refreshQueue.push(token => {
-            original.headers.Authorization = `Bearer ${token}`
-            resolve(api(original))
-          })
-        })
-      }
-
-      isRefreshing = true
-      try {
-        const refreshToken = localStorage.getItem('refresh_token')
-        if (!refreshToken) throw new Error('No refresh token')
-
-        const { data } = await axios.post(`${BASE}/api/auth/refresh`, {
-          refresh_token: refreshToken,
-        })
-
-        localStorage.setItem('access_token', data.access_token)
-        localStorage.setItem('refresh_token', data.refresh_token)
-
-        refreshQueue.forEach(cb => cb(data.access_token))
-        refreshQueue = []
-
-        original.headers.Authorization = `Bearer ${data.access_token}`
-        return api(original)
-      } catch {
-        localStorage.removeItem('access_token')
-        localStorage.removeItem('refresh_token')
-        window.location.href = '/login'
-        return Promise.reject(err)
-      } finally {
-        isRefreshing = false
-      }
+    if (err.response?.status !== 401 || original._retry || !localStorage.getItem('refresh_token')) {
+      return Promise.reject(err)
     }
-    return Promise.reject(err)
+    original._retry = true
+    const sent = String(original.headers.Authorization ?? '').replace('Bearer ', '')
+    const current = localStorage.getItem('access_token')
+    // Another request may have renewed the token meanwhile: then just use the new one
+    const token = current && current !== sent ? current : await refreshTokens()
+    original.headers.Authorization = `Bearer ${token}`
+    return api(original)
   }
 )
 
@@ -130,14 +135,6 @@ export const clubsApi = {
   myLeave:       (id: number) => api.get(`/clubs/${id}/leave`),
   leave:         (id: number, scope: 'working_team' | 'club', reason?: string) =>
                    api.post(`/clubs/${id}/leave`, { scope, reason: reason || null }),
-}
-
-// ── Working-team chat (live updates come over the WebSocket at WS_BASE/clubs/{id}/chat/ws) ──
-export const chatApi = {
-  history: (clubId: number, params?: { before_id?: number; after_id?: number; limit?: number }) =>
-             api.get(`/clubs/${clubId}/chat`, { params }),   // { items (oldest first), has_more }
-  send:    (clubId: number, body: string) => api.post(`/clubs/${clubId}/chat`, { body }),
-  delete:  (clubId: number, id: number) => api.delete(`/clubs/${clubId}/chat/${id}`),
 }
 
 // ── New club requests ────────────────────────────────────

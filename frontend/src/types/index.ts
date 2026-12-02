@@ -213,16 +213,6 @@ export interface Roster {
   items: RosterEntry[]
 }
 
-// ── Working-team chat ────────────────────────────────────
-export interface ChatMessage {
-  id: number
-  club_id: number
-  author_id: number | null
-  author_name: string | null
-  body: string
-  created_at: string
-}
-
 // ── Announcements (the working team's updates) ───────────
 export const REACTIONS = ['👍', '❤️', '🎉', '😂', '😮', '🙏'] as const
 

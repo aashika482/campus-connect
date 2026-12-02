@@ -377,25 +377,6 @@ class ReactionIn(BaseModel):
     emoji: str
 
 
-# ── Working-team chat ────────────────────────────────────
-class ChatIn(BaseModel):
-    body: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
-
-
-class ChatMessageOut(BaseModel):
-    id: int
-    club_id: int
-    author_id: Optional[int] = None
-    author_name: Optional[str] = None
-    body: str
-    created_at: datetime
-
-
-class ChatPage(BaseModel):
-    items: List[ChatMessageOut]     # oldest first
-    has_more: bool                  # older messages exist (ask with before_id = items[0].id)
-
-
 class RoleReview(BaseModel):
     """approve / reject a pending request, or end an active role (revoke)."""
     action: Literal["approve", "reject", "end"]

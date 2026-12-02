@@ -419,28 +419,6 @@ async def test_new_club_requests(client, signup, dsw):
     assert (await client.get(f"/api/clubs/{club}")).json()["member_count"] == 2
 
 
-async def test_working_team_chat(client, signup, owner, coordinator):
-    worker = await signup("asha@muj.manipal.edu")
-    supporter = await signup("ravi@muj.manipal.edu")
-    await client.patch("/api/clubs/1/settings", headers=owner, json={"recruiting": True})
-    await make_working(client, worker, owner, coordinator)
-    await client.post("/api/clubs/1/join", headers=supporter)
-
-    assert (await client.post("/api/clubs/1/chat", headers=supporter, json={"body": "hi"})).status_code == 403
-    assert (await client.get("/api/clubs/1/chat", headers=supporter)).status_code == 403
-    ids = [(await client.post("/api/clubs/1/chat", headers=h, json={"body": b})).json()["id"]
-           for h, b in ((worker, "first"), (coordinator, "second"), (worker, "third"))]
-    page = (await client.get("/api/clubs/1/chat?limit=2", headers=owner)).json()
-    assert [m["body"] for m in page["items"]] == ["second", "third"] and page["has_more"]
-    older = (await client.get(f"/api/clubs/1/chat?before_id={ids[1]}", headers=owner)).json()
-    assert [m["body"] for m in older["items"]] == ["first"] and not older["has_more"]
-    assert [m["body"] for m in (await client.get(f"/api/clubs/1/chat?after_id={ids[0]}", headers=worker)).json()["items"]] == ["second", "third"]
-
-    assert (await client.delete(f"/api/clubs/1/chat/{ids[1]}", headers=worker)).status_code == 403   # not theirs
-    assert (await client.delete(f"/api/clubs/1/chat/{ids[0]}", headers=worker)).status_code == 204   # their own
-    assert (await client.delete(f"/api/clubs/1/chat/{ids[1]}", headers=owner)).status_code == 204    # the owner's call
-
-
 async def test_club_profile_and_dsw_only_evaluations(client, signup, owner, dsw):
     r = await client.patch("/api/clubs/1/settings", headers=owner,
                            json={"abbr": "IEEE", "description": "Engineers.", "tags": ["tech", "science"], "instagram": "https://ig/x"})

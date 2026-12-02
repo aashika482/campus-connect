@@ -60,7 +60,6 @@ Owners, editors and faculty coordinators are the club's *team*: they post events
 - **Working teams** — while a club is recruiting, members apply; the owner/editors shortlist and recommend after an offline interview, the faculty coordinator approves. Last year's working members renew the same way. A club decides whether its working members may also work for other clubs
 - **Club roster** — everyone sees this year's member names; the working team also sees course, interests and roles (never contact details)
 - **Announcements** — the club's team posts updates for its working team, who react and comment
-- **Team chat** — a live group chat per club for its working team (WebSockets on our own backend; history kept in Postgres)
 - **Club settings** — taking new members (Open/Closed), private/public, recruiting on/off, the multi-club rule, and the yearly fees (default ₹500 member / ₹1000 working)
 - **Private clubs** — hidden from outsiders' listings and search, along with their upcoming events; the page and past events stay viewable. The club's team or the DSW switches it
 - **Leaving a club** — members ask the DSW to leave the working team (staying a member) or the club; the DSW approves or rejects
@@ -86,7 +85,7 @@ campus-connect/
 │   ├── alembic/                 # database migrations
 │   ├── tests/                   # pytest: auth and permissions
 │   └── app/
-│       ├── api/routes/          # auth, users, events, clubs, announcements, chat, club_requests,
+│       ├── api/routes/          # auth, users, events, clubs, announcements, club_requests,
 │       │                        #   discussions, notifications, uploads, admin
 │       ├── core/                # config, security (JWT, bcrypt, codes), governance rules, mail
 │       ├── db/                  # async engine + session, club import, demo data, bootstrap_admin
@@ -166,7 +165,7 @@ DEMO_MODE=true DEMO_PASSWORD=pick-one python -m app.db.demo        # wipes every
                                                                    # people, teams and events dated around today
 ```
 
-**The team's shared database** has sample activity for trying the site: sample students (all `demo.*` emails), events on real clubs that fit them, registrations, discussions, announcements, chat and benefits. It was added with `python -m app.db.demo --shared` (it adds, never wipes) and **must be taken out before going live** with `python -m app.db.demo --remove-shared`. Never run the plain demo command against the shared database: that one wipes everything.
+**The team's shared database** has sample activity for trying the site: sample students (all `demo.*` emails), events on real clubs that fit them, registrations, discussions, announcements and benefits. It was added with `python -m app.db.demo --shared` (it adds, never wipes) and **must be taken out before going live** with `python -m app.db.demo --remove-shared`. Never run the plain demo command against the shared database: that one wipes everything.
 
 Signing in with a password asks for a code: without `SMTP_HOST` it's printed in the backend's terminal ("No SMTP_HOST set, so this email was not sent"). Tick "Don't ask again on this browser" to skip it for 30 days.
 
@@ -224,10 +223,6 @@ npm run dev
 | `MICROSOFT_CLIENT_ID` / `MICROSOFT_TENANT_ID` | Sign in with Microsoft (see below). Empty: the button is hidden |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASSWORD` / `MAIL_FROM` | Sending sign-up and login codes. Required in production; locally, leave `SMTP_HOST` empty and codes print in the backend terminal |
 
-**Run one backend process.** The team chat keeps its live connections in the process's memory, so the
-start command (`Procfile`) runs a single uvicorn process. Adding `--workers` or more Railway replicas would
-need the chat to share messages between processes (e.g. Postgres `LISTEN/NOTIFY`) first.
-
 ### Sign in with Microsoft (for the DSW / IT)
 
 In the Microsoft Entra admin center of the university's tenant: **App registrations → New registration**
@@ -256,7 +251,6 @@ Then set `MICROSOFT_CLIENT_ID` (Application / client ID) and `MICROSOFT_TENANT_I
 | `leave_requests` | Members asking the DSW to leave a club's working team, or the club |
 | `club_benefits` | Perks a club lists for its members or working team |
 | `club_requests` | Students proposing new clubs, with the coordinator's and the DSW's decisions |
-| `chat_messages` | Each club's working-team chat |
 | `club_evaluations` | The DSW's yearly audit of each club (DSW only) |
 | `coordinator_invites` | Faculty the audit names as coordinators, until they sign in |
 | `club_announcements` / `announcement_comments` / `announcement_reactions` | The working team's updates |

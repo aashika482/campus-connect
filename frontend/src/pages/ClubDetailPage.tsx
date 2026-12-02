@@ -2,7 +2,6 @@ import { useState, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { clubsApi, announcementsApi, apiError } from '@/api/client'
 import { useUserClubs, useEventsWhere } from '@/hooks/useData'
-import { ClubChat } from './ClubChat'
 import { useAuthStore } from '@/context/authStore'
 import { useToastStore } from '@/context/toastStore'
 import { splitTags, TAG_COLORS, NOT_CATEGORIZED, getEventColor, canManage, safeUrl, onWorkingTeam, activeRoles, getTimeAgo, ROLE_LABELS, REACTIONS } from '@/types'
@@ -239,9 +238,6 @@ export function ClubDetailPage() {
         <div id="announcements" style={{ maxWidth: 1100, margin: '0 auto', padding: '0 40px 40px' }}>
           <SectionTitle kicker="Working team" title="Announcements" />
           <ClubAnnouncements clubId={clubId} canPost={canManage(user, clubId)} />
-          <div style={{ height: 32 }} />
-          <SectionTitle kicker="Working team" title="Team chat" />
-          <ClubChat clubId={clubId} canModerate={activeRoles(user, 'owner', 'editor').some(r => r.club_id === clubId)} />
         </div>
       )}
 

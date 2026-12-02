@@ -27,7 +27,6 @@ from app.schemas.event import (
     ClubRolePage, DswAccountGrant, EventOut, FacultyAssignment, HotUpdate, RoleReview,
     LeaveRequestOut, LeaveRequestPage, LeaveReview, EvaluationOut, EvaluationList, AccountActiveUpdate,
 )
-from app.api.routes.chat import hub as chat_hub
 
 router = APIRouter()
 
@@ -234,8 +233,6 @@ async def set_account_active(
     user.is_active = payload.is_active
     AuditLog.record(db, dsw, "user.reactivate" if payload.is_active else "user.deactivate", "user", user.id, user=user.email)
     await db.commit()
-    if not payload.is_active:
-        await chat_hub.kick(user.id)
     return _account_out(user)
 
 
