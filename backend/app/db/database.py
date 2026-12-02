@@ -23,13 +23,14 @@ def _make_async_url(url: str) -> str:
 engine = create_async_engine(
     _make_async_url(settings.DATABASE_URL),
     echo=settings.DEBUG,
-    pool_size=5,
-    max_overflow=10,
-    # Neon closes idle connections (and suspends the database after ~5 min idle).
-    # Without this, the first request after a quiet period got a dead pooled
-    # connection and failed with a 500 ("connection is closed"). pre_ping checks
-    # each connection before handing it out and transparently replaces dead ones.
-    pool_pre_ping=True,
+    # A page fires ~10 requests at once. Connections beyond pool_size are closed after use, and opening a
+    # new one to a cloud database costs several round trips (~1 s), so keep enough warm ones for a page.
+    pool_size=15,
+    max_overflow=5,
+    # Neon suspends the database after 5 minutes without activity, killing its connections; a pooled one
+    # handed out after that failed with a 500 ("connection is closed"). Retiring connections after 4 minutes
+    # avoids that without pool_pre_ping, which spent an extra round trip (~0.13 s from India) on every request.
+    pool_recycle=240,
     connect_args={"ssl": settings.database_ssl},
 )
 

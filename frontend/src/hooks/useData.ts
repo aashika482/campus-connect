@@ -79,7 +79,16 @@ async function fetchAll<T>(fetchPage: (params: object) => Promise<{ data: Page<T
 }
 
 export const fetchAllEvents = (filters: EventFilters) => fetchAll<Event>(eventsApi.list, filters)
-export const fetchAllClubs  = (filters: ClubFilters = {}) => fetchAll<Club>(clubsApi.list, filters)
+// The full list is shared for a minute: a page with several club dropdowns fetches it once
+let allClubs: { at: number; list: Promise<Club[]> } | null = null
+export const fetchAllClubs = (filters: ClubFilters = {}) => {
+  if (Object.keys(filters).length) return fetchAll<Club>(clubsApi.list, filters)
+  if (!allClubs || Date.now() - allClubs.at > 60_000) {
+    allClubs = { at: Date.now(), list: fetchAll<Club>(clubsApi.list, {}) }
+    allClubs.list.catch(() => { allClubs = null })   // don't keep a failure around
+  }
+  return allClubs.list
+}
 export const fetchAllClubRoles = (status: ClubRoleStatus) => fetchAll<ClubRoleDetail>(adminApi.clubRoles, { status })
 
 // ── Events ───────────────────────────────────────────────
