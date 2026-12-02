@@ -1,3 +1,5 @@
+import logging
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
@@ -10,6 +12,10 @@ from app.api.routes import auth, events, clubs, users, discussions, notification
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # The schema is managed by Alembic migrations (`alembic upgrade head`), not created here
+    if not settings.SMTP_HOST:
+        logging.getLogger("campulse").warning(
+            "SMTP_HOST is not set: sign-up and login codes are printed here, not emailed. "
+            "Fine for local development; on a live server nobody could sign up or log in.")
     yield
     # Close pooled DB connections on shutdown (including each --reload restart)
     await engine.dispose()

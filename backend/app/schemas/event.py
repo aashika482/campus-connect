@@ -24,6 +24,7 @@ class ClubOut(BaseModel):
     color: str
     tags: str
     member_count: int
+    has_owner: bool = False
     is_open: bool
     instagram: Optional[str] = None
     linkedin: Optional[str] = None

@@ -7,6 +7,7 @@
 # Faculty named as coordinators in the DSW's records become coordinators on these verified sign-ins.
 
 import hmac
+import logging
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -31,6 +32,7 @@ from app.schemas.user import (
 )
 
 router = APIRouter()
+log = logging.getLogger("campulse.auth")
 CODE_MINUTES, CODE_TRIES, RESEND_SECONDS = 10, 5, 60
 LOGIN_TRIES, LOCK_MINUTES = 5, 15
 # The same answer for a wrong email, a wrong password and a Microsoft-only account, so the login form
@@ -76,13 +78,21 @@ async def _send_code(db: AsyncSession, email: str, purpose: str) -> None:
     await db.execute(update(EmailCode).where(EmailCode.email == email, EmailCode.purpose == purpose,
                                              EmailCode.used == False).values(used=True))  # noqa: E712  (one live code)
     code = new_code()
-    db.add(EmailCode(email=email, purpose=purpose, code_hash=hash_code(code),
-                     expires_at=datetime.now(timezone.utc) + timedelta(minutes=CODE_MINUTES)))
+    row = EmailCode(email=email, purpose=purpose, code_hash=hash_code(code),
+                    expires_at=datetime.now(timezone.utc) + timedelta(minutes=CODE_MINUTES))
+    db.add(row)
     await db.commit()
     what = "create your CamPulse account" if purpose == "signup" else "finish signing in to CamPulse"
-    await send_mail(email, f"Your CamPulse code: {code}",
-                    f"Your code to {what} is {code}. It works for {CODE_MINUTES} minutes.\n\n"
-                    "If you didn't ask for it, ignore this email.")
+    try:
+        await send_mail(email, f"Your CamPulse code: {code}",
+                        f"Your code to {what} is {code}. It works for {CODE_MINUTES} minutes.\n\n"
+                        "If you didn't ask for it, ignore this email.")
+    except Exception:
+        # Nothing reached their inbox: drop the code, or "resend" would wait a minute for a code that never came
+        await db.delete(row)
+        await db.commit()
+        log.exception("Sending a %s code to %s failed", purpose, email)
+        raise HTTPException(status_code=503, detail="We couldn't send the email with your code. Try again in a minute.")
 
 
 async def _use_code(db: AsyncSession, email: str, purpose: str, code: str) -> bool:

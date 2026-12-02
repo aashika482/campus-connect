@@ -1,10 +1,10 @@
-from sqlalchemy import String, Boolean, Date, Enum, Float, Integer, Text, DateTime, ForeignKey, UniqueConstraint, func, select
+from sqlalchemy import String, Boolean, Date, Enum, Float, Integer, Text, DateTime, ForeignKey, UniqueConstraint, exists, func, select
 from sqlalchemy.orm import Mapped, mapped_column, relationship, column_property
 from datetime import date, datetime
 import enum
 
 from app.db.database import Base
-from app.models.membership import ClubRole, ClubRoleKind, CURRENT
+from app.models.membership import ClubRole, ClubRoleKind, ClubRoleStatus, CURRENT
 
 
 class Club(Base):
@@ -42,6 +42,12 @@ class Club(Base):
         .where(ClubRole.club_id == id, ClubRole.role == ClubRoleKind.member, CURRENT)
         .correlate_except(ClubRole)
         .scalar_subquery()
+    )
+
+    # Whether someone already leads it (students only ask to own clubs that don't)
+    has_owner: Mapped[bool] = column_property(
+        exists().where(ClubRole.club_id == id, ClubRole.role == ClubRoleKind.owner,
+                       ClubRole.status == ClubRoleStatus.active).correlate_except(ClubRole)
     )
 
     # Relationships

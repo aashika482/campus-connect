@@ -290,7 +290,7 @@ function EvaluationsTab() {
                 <td style={{ ...td, maxWidth: 220 }}>
                   {e.coordinators.join(', ')}
                   {e.invited_coordinators.length > 0 && (
-                    <div style={{ color: 'var(--gray2)' }} title="Named in the records; becomes coordinator on signing in">
+                    <div style={{ color: 'var(--gray2)', wordBreak: 'break-all' }} title="Named in the records; becomes coordinator on signing in">
                       Invited: {e.invited_coordinators.join(', ')}
                     </div>
                   )}

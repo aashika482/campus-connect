@@ -94,6 +94,7 @@ export interface Club {
   color: string
   tags: string        // comma-separated — use splitTags() helper
   member_count: number
+  has_owner: boolean   // someone already leads it
   is_open: boolean
   instagram?: string
   linkedin?: string

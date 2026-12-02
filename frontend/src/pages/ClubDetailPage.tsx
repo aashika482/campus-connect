@@ -193,7 +193,7 @@ export function ClubDetailPage() {
 
               {canManage(user, clubId)
                 ? <button className="btn-g" onClick={() => navigate(`/admin?club=${clubId}`)} style={{ marginTop: 20, padding: '9px 18px', fontSize: 10, letterSpacing: 1.5 }}>Manage club →</button>
-                : user?.account_type === 'student' && <OwnershipRequest clubId={clubId} clubName={club.name} />}
+                : user?.account_type === 'student' && <OwnershipRequest clubId={clubId} clubName={club.name} hasOwner={club.has_owner} />}
             </div>
           </div>
         </div>
@@ -642,7 +642,7 @@ function AnnouncementCard({ clubId, a, canModerate, myId, onChange, onDelete }: 
 }
 
 // ── Asking the DSW to run this club ───────────────────────
-function OwnershipRequest({ clubId, clubName }: { clubId: number; clubName: string }) {
+function OwnershipRequest({ clubId, clubName, hasOwner }: { clubId: number; clubName: string; hasOwner: boolean }) {
   const { user, refreshUser } = useAuthStore()
   const { toast } = useToastStore()
   const [open, setOpen] = useState(false)
@@ -668,6 +668,7 @@ function OwnershipRequest({ clubId, clubName }: { clubId: number; clubName: stri
   if (request?.status === 'pending') {
     return <div style={note}>Your request to be {request.role === 'owner' ? 'owner' : 'an editor'} of {clubName} is waiting for the DSW.</div>
   }
+  if (hasOwner) return null   // it has an owner already; the DSW hands clubs over
   if (!open) {
     return (
       <div style={note}>

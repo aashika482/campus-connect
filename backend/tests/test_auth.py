@@ -164,3 +164,15 @@ async def test_tokens(client, signup):
     assert (await client.get("/api/users/me")).status_code in (401, 403)
     bad = {"Authorization": "Bearer not-a-token"}
     assert (await client.get("/api/users/me", headers=bad)).status_code == 401
+
+
+async def test_a_failed_email_can_be_retried_at_once(client, monkeypatch):
+    async def broken(*args):
+        raise OSError("SMTP down")
+    monkeypatch.setattr(auth_routes, "send_mail", broken)
+    r = await client.post("/api/auth/register/code", json={"email": "asha@muj.manipal.edu"})
+    assert r.status_code == 503 and "couldn't send" in r.json()["detail"]
+    monkeypatch.undo()
+    before = len([m for m in DEV_OUTBOX if m["to"] == "asha@muj.manipal.edu"])
+    assert (await client.post("/api/auth/register/code", json={"email": "asha@muj.manipal.edu"})).status_code == 202
+    assert len([m for m in DEV_OUTBOX if m["to"] == "asha@muj.manipal.edu"]) == before + 1   # really sent, no waiting

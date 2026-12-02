@@ -43,10 +43,7 @@ class ChatHub:
     async def kick(self, user_id: int) -> None:
         """Close every chat socket this person has open (e.g. their account was deactivated)."""
         for ws in [ws for ws, uid in self.owners.items() if uid == user_id]:
-            try:
-                await ws.close(code=4403)
-            except RuntimeError:
-                pass   # already closed
+            await _close(ws, 4403)
 
     async def broadcast(self, club_id: int, data: dict) -> None:
         sockets = list(self.rooms.get(club_id, ()))
@@ -123,6 +120,14 @@ async def delete_message(
     await hub.broadcast(club_id, {"type": "deleted", "id": message_id})
 
 
+async def _close(ws: WebSocket, code: int) -> None:
+    """Close with a reason code, unless the other side already went away."""
+    try:
+        await ws.close(code=code)
+    except RuntimeError:
+        pass
+
+
 @router.websocket("/{club_id}/chat/ws")
 async def chat_socket(ws: WebSocket, club_id: int):
     """Live updates for one club's chat. Close codes: 4401 bad/expired token, 4403 not on the working team."""
@@ -130,14 +135,16 @@ async def chat_socket(ws: WebSocket, club_id: int):
     try:
         first = await asyncio.wait_for(ws.receive_json(), timeout=10)
         user_id = int(decode_token(str(first.get("token", "")), "access")["sub"])
+    except WebSocketDisconnect:
+        return   # they left (e.g. navigated away) before signing in: nothing to close
     except Exception:
-        await ws.close(code=4401)
+        await _close(ws, 4401)
         return
     async with AsyncSessionLocal() as db:
         user = await db.get(User, user_id)   # its club roles load with it
         allowed = user is not None and user.is_active and user.on_working_team(club_id)
     if not allowed:
-        await ws.close(code=4403)
+        await _close(ws, 4403)
         return
 
     hub.join(club_id, ws, user_id)
