@@ -13,11 +13,18 @@
 # Refuses to run unless DEMO_MODE=true, so it can never wipe a production database.
 #   cd backend
 #   DEMO_MODE=true DEMO_PASSWORD=<pick one> python -m app.db.demo
+#
+# --shared / --remove-shared: sample activity for the team's SHARED database, without wiping anything.
+#   python -m app.db.demo --shared          # adds it (once); everything added is recorded in the audit log
+#   python -m app.db.demo --remove-shared   # takes all of it out again (do this before going live)
+# Sample people all have demo.* emails (no real address is ever taken). Events go to real clubs that fit
+# them and that the DSW's audit rated Platinum, Gold or Silver; no faculty are invented, so the real
+# coordinator invites stay as they are.
 
 import asyncio
 import random
 import sys
-from datetime import date
+from datetime import date, timedelta
 
 from sqlalchemy import select, text
 
@@ -26,12 +33,15 @@ from app.core.governance import membership_end
 from app.core.security import hash_password
 from app.schemas.user import MIN_PASSWORD
 from app.db.database import AsyncSessionLocal, engine
+from app.models.announcement import Announcement, AnnouncementComment, AnnouncementReaction, ChatMessage
 from app.models.audit import AuditLog
-from app.models.club import Club
+from app.models.club import Club, ClubBenefit, ClubRequest, ClubRequestStatus
 from app.models.discussion import Discussion
+from app.models.notification import Notification
 from app.models.event import Event
 from app.models.membership import (
     ClubRole, ClubRoleKind, ClubRoleStatus, Registration, SavedEvent, ClubApplication, ApplicationStatus, YEARLY_ROLES,
+    LeaveRequest, LeaveScope,
 )
 from app.models.user import User, AccountType
 
@@ -264,5 +274,292 @@ async def main():
     print(f"  student         {students[-1].email}")
 
 
+# ── Sample activity for the shared database ──────────────
+SHARED_PASSWORD = "demo@1234"
+# DEMO_EVENTS "club_id" → a real club whose theme fits and whose audit was Platinum / Gold / Silver
+SHARED_CLUBS = {
+    1: "IEEE MUJ STUDENT CHAPTER", 2: "The Music Club", 3: "Coreografia", 4: "ACM MUJ STUDENT CHAPTER",
+    5: "Cinefilia - The Dramatics and Filmmaking Society of Manipal University Jaipur", 7: "IEEE RAS Student Chapter",
+    8: "MUJ ACM SIGAI STUDENT CHAPTER", 9: "Pitcher's Craft", 10: "LITMUS", 11: "Turing Sapiens", 12: "Aperture",
+    13: "MANIPAL RUNNERS CLUB", 14: "LITMUS", 15: "Wiki Tech Club", 16: "EARTH Club MUJ",
+}
+# Events reworded to suit the club they now belong to (by DEMO_EVENTS id)
+SHARED_OVERRIDES = {
+    14: dict(title="Campus 10K Run", tags="sports,wellness", team_size="Solo",
+             description="A timed 10K loop around campus. Water stations every 2K and a medal for every finisher."),
+    24: dict(title="Sunrise Running Series", tags="sports,wellness", team_size="Solo",
+             description="Four Saturday-morning 5K runs. Beginners welcome: there are pacers for every level."),
+    15: dict(tags="literature,quizzing"), 17: dict(tags="environment,social"), 20: dict(tags="business,social"),
+}
+# (club, title, tags, days from today to start, length in days, hot, description, poster)
+SHARED_EXTRA_EVENTS = [
+    ("ROTARACT CLUB", "Blood Donation Camp", "social", 5, 1, True,
+     "With the city blood bank. Walk in between 10 am and 4 pm; every donor gets a certificate.",
+     "https://images.unsplash.com/photo-1615461066841-6116e61058f4?w=400&h=600&fit=crop"),
+    ("Glitch! The eSports Society", "Valorant Campus Cup", "gaming", 9, 2, True,
+     "5v5 knockout, LAN finals in the auditorium. Teams of five plus one sub.",
+     "https://images.unsplash.com/photo-1542751371-adc38448a05e?w=400&h=600&fit=crop"),
+    ("COSMOS – The Science Club of MUJ", "Science Quiz Night", "science,quizzing", 14, 1, False,
+     "Three rounds, teams of three, and a buzzer final. Physics, chemistry, biology and space.",
+     "https://images.unsplash.com/photo-1532094349884-543bc11b234d?w=400&h=600&fit=crop"),
+    ("CamPulse Demo Club", "CamPulse Demo Day", "tech,social", 3, 1, False,
+     "Try every part of the portal together: register, comment, join and apply.",
+     "https://images.unsplash.com/photo-1559136555-9303baea8ebd?w=400&h=600&fit=crop"),
+    ("CamPulse Demo Club", "Demo Club Hack Night", "hackathon,coding", 12, 1, False,
+     "An evening of small builds. Bring a laptop; snacks are on the club.",
+     "https://images.unsplash.com/photo-1517694712202-14dd9538aa97?w=400&h=600&fit=crop"),
+    ("CamPulse Demo Club", "Demo Club Kickoff", "social", -20, 1, False,
+     "The first meet-up of the semester: introductions, plans and the year's calendar.",
+     "https://images.unsplash.com/photo-1511578314322-379afb476865?w=400&h=600&fit=crop"),
+]
+# For clubs that still have the import's placeholder description (an owner's own text is never replaced)
+SHARED_DESCRIPTIONS = {
+    "IEEE MUJ STUDENT CHAPTER": "MUJ's IEEE student branch: technical talks, project groups and TechnoUtsav, the annual tech fest.",
+    "The Music Club": "Vocalists, instrumentalists and producers. Open mics every month and the big concerts at every fest.",
+    "Coreografia": "The university's dance crew: hip-hop, contemporary and classical, on stage at every fest and inter-college battle.",
+    "ACM MUJ STUDENT CHAPTER": "Competitive programming, hackathons and DSA bootcamps. Home of HackX, MUJ's flagship hackathon.",
+    "Cinefilia - The Dramatics and Filmmaking Society of Manipal University Jaipur": "Theatre and filmmaking: screenings, street plays, short films and the annual film festival.",
+    "IEEE RAS Student Chapter": "IEEE Robotics & Automation Society: robo-wars, drone racing and automation workshops.",
+    "MUJ ACM SIGAI STUDENT CHAPTER": "ACM's special interest group on AI: reading groups, ML workshops and coding bootcamps.",
+    "Pitcher's Craft": "For founders-to-be: pitch practice, startup talks and Pitch Day, judged by investors.",
+    "LITMUS": "The literary society: debates, MUN, poetry slams and the annual literary fest.",
+    "Turing Sapiens": "Coders who like puzzles: CTFs, cryptic hunts and weekly problem-solving sessions.",
+    "Aperture": "The photography club: photo walks, editing workshops and an exhibition every semester.",
+    "MANIPAL RUNNERS CLUB": "Runners of every pace: weekly group runs, the Campus 10K and training plans for first marathons.",
+    "Wiki Tech Club": "Design and build: UI/UX sprints, web projects and open-source contributions.",
+    "EARTH Club MUJ": "Sustainability on campus: clean drives, tree plantations and zero-waste campaigns.",
+    "ROTARACT CLUB": "Service through leadership: blood donation camps, community drives and social campaigns.",
+    "Glitch! The eSports Society": "MUJ's eSports society: Valorant, BGMI and FIFA leagues, plus LAN events every semester.",
+    "COSMOS – The Science Club of MUJ": "Science for curious minds: quiz nights, science talks and stargazing sessions.",
+}
+SHARED_PLACEHOLDER = " hasn't added a description yet."
+
+SHARED_ANNOUNCEMENTS = [
+    "Core meet this Friday, 5 pm, in the usual room. Agenda: next event's volunteers.",
+    "Posters for the upcoming event are live. Please share them in your class groups.",
+    "Thanks to everyone who helped last week. Feedback form is in the chat.",
+    "Budget sheet is due Monday. Leads, please add your team's expenses.",
+]
+SHARED_ANN_COMMENTS = ["On it!", "Count me in.", "I'll bring the extension boards.", "Can we move it to 5:30?", "Done, shared."]
+SHARED_CHAT = [
+    "Who's free to set up the venue at 4?", "I can come at 4:15.", "Registrations crossed 50 already 🎉",
+    "Need two more volunteers for the help desk.", "I'll take the help desk.", "Mic check done, all good.",
+    "Reminder: report time is 30 minutes early.", "Sending the photos to the drive tonight.",
+]
+SHARED_BENEFITS = [
+    ("Priority registration", "Members register 24 hours before everyone else.", "members"),
+    ("10% off event fees", "On every paid event the club runs this year.", "members"),
+    ("Certificate of contribution", "For the working team at the end of the year.", "working"),
+    ("Workshop kits", "Free kits at the club's hands-on workshops.", "working"),
+]
+
+
+async def shared(remove: bool) -> None:
+    """Add (or remove) sample activity on the shared database, without wiping anything."""
+    async with AsyncSessionLocal() as db:
+        seeds = (await db.execute(select(AuditLog).where(AuditLog.action == "demo.shared_seed"))).scalars().all()
+        if remove:
+            await _remove_shared(db, seeds)
+            return
+        if seeds:
+            sys.exit("Sample activity is already there. Run --remove-shared first to start over.")
+        await _seed_shared(db)
+    await engine.dispose()
+
+
+async def _remove_shared(db, seeds) -> None:
+    accounts = (await db.execute(select(AuditLog).where(AuditLog.action == "demo.shared_accounts"))).scalars().all()
+    ids = {k: [] for k in ("users", "events", "announcements", "chat", "benefits", "requests", "clubs", "described")}
+    for entry in seeds:
+        for k in ids:
+            ids[k] += entry.details.get(k, [])
+    emails = [e for a in accounts for e in a.details.get("accounts", [])]
+    # These outlive their authors (SET NULL), so they go by id first; the rest goes with the sample people
+    await db.execute(Announcement.__table__.delete().where(Announcement.id.in_(ids["announcements"])))
+    await db.execute(ChatMessage.__table__.delete().where(ChatMessage.id.in_(ids["chat"])))
+    await db.execute(ClubBenefit.__table__.delete().where(ClubBenefit.id.in_(ids["benefits"])))
+    await db.execute(ClubRequest.__table__.delete().where(ClubRequest.id.in_(ids["requests"])))
+    await db.execute(Event.__table__.delete().where(Event.id.in_(ids["events"])))
+    await db.execute(text("UPDATE clubs SET recruiting = false WHERE id = ANY(:ids)"), {"ids": ids["clubs"]})
+    await db.execute(text("UPDATE clubs SET description = name || :p WHERE id = ANY(:ids)"),
+                     {"p": SHARED_PLACEHOLDER, "ids": ids["described"]})
+    gone = (await db.execute(User.__table__.delete().where(
+        (User.id.in_(ids["users"])) | (User.email.in_(emails))))).rowcount
+    await db.execute(Club.__table__.delete().where(Club.name == "CamPulse Demo Club"))
+    await db.execute(AuditLog.__table__.delete().where(AuditLog.action.in_(("demo.shared_seed", "demo.shared_accounts"))))
+    await db.commit()
+    await engine.dispose()
+    print(f"OK: removed the sample activity: {len(ids['events'])} events, {gone} sample accounts, the demo club.")
+
+
+async def _seed_shared(db) -> None:
+    rnd = random.Random(2027)
+    pw = hash_password(SHARED_PASSWORD)
+    S = settings.email_domains["student"][0]
+    clubs = {c.name: c for c in (await db.execute(select(Club))).scalars().all()}
+    missing = [n for n in {*SHARED_CLUBS.values(), *(e[0] for e in SHARED_EXTRA_EVENTS)} if n not in clubs]
+    if missing:
+        sys.exit(f"These clubs aren't in the database: {missing}. Import the clubs (and create the demo accounts) first.")
+    demo = {u.email.split("@")[0]: u for u in (await db.execute(select(User).where(User.email.like("demo.%")))).scalars().all()}
+    rec = {k: [] for k in ("users", "events", "announcements", "chat", "benefits", "requests", "clubs", "described")}
+    for n, text_ in SHARED_DESCRIPTIONS.items():
+        if clubs[n].description.endswith(SHARED_PLACEHOLDER):
+            clubs[n].description = text_
+            rec["described"].append(clubs[n].id)
+    scores = dict((await db.execute(text("SELECT c.name, e.total FROM clubs c JOIN club_evaluations e ON e.club_id = c.id"))).all())
+
+    # Sample students: demo.first.last@, every name different
+    names = rnd.sample([f"{f} {l}" for f in FIRST for l in LAST], 90)
+    students = []
+    for i, n in enumerate(names):
+        email = f"demo.{n.lower().replace(' ', '.')}@{S}"
+        u = User(name=n, email=email, password=pw, account_type=AccountType.student, phone=f"9{rnd.randrange(10**8, 10**9)}",
+                 reg_no=f"23930{2000 + i}", course=rnd.choice(COURSES),
+                 interests=",".join(rnd.sample(TAGS + ["business", "science", "environment", "wellness", "culture", "gaming"], 3)))
+        db.add(u)
+        students.append(u)
+    await db.flush()
+    rec["users"] = [u.id for u in students]
+    year_end, pool = membership_end(), iter(students)
+
+    def role(u, club, kind, **extra):
+        if kind in YEARLY_ROLES:
+            extra.setdefault("expires_on", year_end)
+        db.add(ClubRole(user_id=u.id, club_id=club.id, role=kind, status=ClubRoleStatus.active, **extra))
+
+    # Teams and members for every club that gets events (not the demo club: its team is the demo accounts)
+    active = list(dict.fromkeys([*SHARED_CLUBS.values(), *(e[0] for e in SHARED_EXTRA_EVENTS if e[0] != "CamPulse Demo Club")]))
+    teams: dict[str, list] = {}
+    members: dict[str, list] = {n: [] for n in active}
+    for n in active:
+        owner = next(pool)
+        role(owner, clubs[n], ClubRoleKind.owner, title=rnd.choice(["President", "Secretary", "Lead"]))
+        team = [owner] + [next(pool) for _ in range(rnd.randint(1, 2))]
+        for ed in team[1:]:
+            role(ed, clubs[n], ClubRoleKind.editor, title=rnd.choice(["Events Lead", "Design Lead", "Outreach Lead", "Tech Lead"]))
+        for u in team:
+            role(u, clubs[n], ClubRoleKind.member)
+        teams[n], members[n] = team, list(team)
+    rest = list(pool)
+    weights = [max(scores.get(n, 60), 30) for n in active]   # better-rated clubs draw more members
+    for u in rest:
+        for n in set(rnd.choices(active, weights=weights, k=rnd.randint(2, 4))):
+            role(u, clubs[n], ClubRoleKind.member)
+            members[n].append(u)
+    working: dict[str, list] = {}
+    taken = set()
+    for n in active:   # working members: each person on one club's working team (clubs don't allow more)
+        pick = [u for u in members[n] if u not in teams[n] and u.id not in taken][:rnd.randint(2, 4)]
+        for u in pick:
+            role(u, clubs[n], ClubRoleKind.working_member)
+            taken.add(u.id)
+        working[n] = pick
+
+    # Recruiting clubs with applications at every stage; a pending ownership request, editor proposal and leave
+    for n in ("IEEE MUJ STUDENT CHAPTER", "Coreografia"):
+        clubs[n].recruiting = True
+        rec["clubs"].append(clubs[n].id)
+        hopefuls = [u for u in members[n] if u not in teams[n] and u not in working[n] and u.id not in taken]
+        for u, st in zip(hopefuls, ("applied", "applied", "shortlisted", "recommended", "declined")):
+            db.add(ClubApplication(user_id=u.id, club_id=clubs[n].id, status=ApplicationStatus(st),
+                                   reviewed_by=None if st == "applied" else teams[n][0].id))
+    db.add(ClubRole(user_id=rest[0].id, club_id=clubs["Heritage Club"].id, role=ClubRoleKind.owner,
+                    status=ClubRoleStatus.pending, title="President", proposed_by=rest[0].id))
+    acm = "ACM MUJ STUDENT CHAPTER"
+    db.add(ClubRole(user_id=rest[1].id, club_id=clubs[acm].id, role=ClubRoleKind.editor, status=ClubRoleStatus.pending,
+                    title="Content Lead", proposed_by=teams[acm][0].id))
+    if working["Aperture"]:
+        db.add(LeaveRequest(user_id=working["Aperture"][0].id, club_id=clubs["Aperture"].id,
+                            scope=LeaveScope.working_team, reason="Internship this semester"))
+    req = ClubRequest(requested_by=rest[2].id, status=ClubRequestStatus.awaiting_dsw, name="Board Games Society", abbr="BGS",
+                      description="Weekly board-game evenings: strategy, party and classic games.", tags="gaming,social",
+                      purpose="No club for tabletop games yet; Glitch covers eSports only.", plans="Weekly game nights and a mid-sem tournament.",
+                      founding_emails=f"{rest[3].email},{rest[4].email}", coordinator_email=demo["demo.faculty"].email,
+                      contact_phone="9000000123", coordinator_id=demo["demo.faculty"].id)
+    db.add(req)
+    await db.flush()
+    rec["requests"].append(req.id)
+
+    # Events: the demo script's set, on clubs that fit, plus a few more; dates around today
+    events = []
+    for e in DEMO_EVENTS:
+        club = clubs[SHARED_CLUBS[e["club_id"]]]
+        o = SHARED_OVERRIDES.get(e["id"], {})
+        start, end = shifted(e["start_date"]), shifted(e["end_date"])
+        ev = Event(title=o.get("title", e["title"]), description=o.get("description", e["description"]), club_id=club.id,
+                   club_name=club.name, start_date=start, end_date=end, reg_deadline=shifted(e["reg_deadline"]),
+                   date_display=date_display(start, end), tags=o.get("tags", e["tags"]),
+                   team_size=o.get("team_size", e["team_size"]), poster_url=e["poster_url"], is_hot=e["is_hot"])
+        db.add(ev)
+        events.append(ev)
+    for name, title, tags, offset, days, hot, desc, poster in SHARED_EXTRA_EVENTS:
+        start = today() + timedelta(days=offset)
+        end = start + timedelta(days=days - 1)
+        ev = Event(title=title, description=desc, club_id=clubs[name].id, club_name=name, start_date=start, end_date=end,
+                   reg_deadline=None if offset < 0 else start - timedelta(days=1), date_display=date_display(start, end),
+                   tags=tags, is_hot=hot, poster_url=poster, venue=rnd.choice(["AB1 Auditorium", "LT-3", "Sharda Pai Auditorium", "Central Lawn", "AB2 Seminar Hall"]))
+        db.add(ev)
+        events.append(ev)
+    await db.flush()
+    rec["events"] = [ev.id for ev in events]
+
+    # Registrations, saves and discussions (answered by the club's owner)
+    owners = {clubs[n].id: teams[n][0] for n in active}
+    owners[clubs["CamPulse Demo Club"].id] = demo.get("demo.owner")
+    people = students + [u for k, u in demo.items() if k in ("demo.student", "demo.member", "demo.working", "demo.editor")]
+    for ev in events:
+        for u in rnd.sample(people, rnd.randint(6, 24)):
+            db.add(Registration(user_id=u.id, event_id=ev.id))
+        for u in rnd.sample(people, rnd.randint(1, 8)):
+            db.add(SavedEvent(user_id=u.id, event_id=ev.id))
+        for u in rnd.sample(people, rnd.randint(0, 3)):
+            q = Discussion(event_id=ev.id, user_id=u.id, user_name=u.name, user_role="student", content=rnd.choice(COMMENTS))
+            db.add(q)
+            await db.flush()
+            answerer = owners.get(ev.club_id)
+            if answerer and rnd.random() < 0.7:
+                a = Discussion(event_id=ev.id, user_id=answerer.id, user_name=answerer.name, user_role="student",
+                               content=rnd.choice(REPLIES), parent_id=q.id, is_official=True)
+                db.add(a)
+                await db.flush()
+                db.add(Notification(user_id=u.id, kind="reply", event_id=ev.id, discussion_id=a.id,
+                                    message=f"{answerer.name} replied to your comment on {ev.title}"))
+
+    # Inside each club: announcements with reactions and comments, team chat, member benefits
+    insiders = {n: (teams[n], working[n]) for n in active}
+    insiders["CamPulse Demo Club"] = ([demo["demo.owner"], demo["demo.editor"]], [demo["demo.working"]])
+    for n, (team, work) in insiders.items():
+        club = clubs[n]
+        for body in rnd.sample(SHARED_ANNOUNCEMENTS, rnd.randint(1, 3)):
+            a = Announcement(club_id=club.id, author_id=rnd.choice(team).id, body=body)
+            db.add(a)
+            await db.flush()
+            rec["announcements"].append(a.id)
+            for u in work:
+                if rnd.random() < 0.7:
+                    db.add(AnnouncementReaction(announcement_id=a.id, user_id=u.id, emoji=rnd.choice(["👍", "🎉", "❤️"])))
+            for u in rnd.sample(work, min(len(work), rnd.randint(0, 2))):
+                db.add(AnnouncementComment(announcement_id=a.id, author_id=u.id, body=rnd.choice(SHARED_ANN_COMMENTS)))
+        for line in rnd.sample(SHARED_CHAT, rnd.randint(3, 6)):
+            m = ChatMessage(club_id=club.id, author_id=rnd.choice(team + work).id, body=line)
+            db.add(m)
+            await db.flush()
+            rec["chat"].append(m.id)
+        for title, details, audience in rnd.sample(SHARED_BENEFITS, rnd.randint(1, 2)):
+            b = ClubBenefit(club_id=club.id, title=title, details=details, audience=audience)
+            db.add(b)
+            await db.flush()
+            rec["benefits"].append(b.id)
+
+    AuditLog.record(db, None, "demo.shared_seed", "database", None, **rec)
+    await db.commit()
+    print(f"OK: sample activity added: {len(events)} events on {len(active) + 1} clubs, {len(students)} sample students, "
+          f"{len(rec['announcements'])} announcements, {len(rec['chat'])} chat messages, {len(rec['benefits'])} benefits.")
+    print("Take it all out again with: python -m app.db.demo --remove-shared")
+
+
 if __name__ == "__main__":
-    asyncio.run(main())
+    if "--shared" in sys.argv or "--remove-shared" in sys.argv:
+        asyncio.run(shared(remove="--remove-shared" in sys.argv))
+    else:
+        asyncio.run(main())

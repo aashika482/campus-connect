@@ -1188,7 +1188,6 @@ export function AdminPage() {
                     {regCounts[ev.id] ?? '—'} registered →
                   </button>
                   {ev.is_hot && <span style={{ fontSize: 9, fontFamily: 'var(--mono)', color: 'var(--orange)', border: '1px solid rgba(212,86,26,0.35)', padding: '2px 7px' }}>Hot</span>}
-                  <span style={{ fontSize: 9, fontFamily: 'var(--mono)', color: '#10B981', border: '1px solid rgba(16,185,129,0.3)', padding: '2px 7px' }}>Published</span>
                   <div style={{ display: 'flex', gap: 6, marginLeft: 6 }}>
                     <button
                       onClick={() => openEdit(ev)}

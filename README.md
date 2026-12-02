@@ -166,6 +166,8 @@ DEMO_MODE=true DEMO_PASSWORD=pick-one python -m app.db.demo        # wipes every
                                                                    # people, teams and events dated around today
 ```
 
+**The team's shared database** has sample activity for trying the site: sample students (all `demo.*` emails), events on real clubs that fit them, registrations, discussions, announcements, chat and benefits. It was added with `python -m app.db.demo --shared` (it adds, never wipes) and **must be taken out before going live** with `python -m app.db.demo --remove-shared`. Never run the plain demo command against the shared database: that one wipes everything.
+
 Signing in with a password asks for a code: without `SMTP_HOST` it's printed in the backend's terminal ("No SMTP_HOST set, so this email was not sent"). Tick "Don't ask again on this browser" to skip it for 30 days.
 
 The audit sheet is private (scores, remarks, faculty emails): keep it out of git (`*.xlsx` is ignored) and share it only with people who need it. Each year's sheet goes through the same command with its `--year`; running it again never duplicates anything, and clubs keep whatever their owners have edited. `--replace` also deletes clubs that aren't in the sheet (without a sheet: not in the real list, e.g. the old sample clubs).
